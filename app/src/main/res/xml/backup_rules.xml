@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  API 30 and below. Same scope as data_extraction_rules.xml: opsync.db (WAL checkpointed first) and
+  opsync_prefs.xml (accent choices). chromekit_theme.xml stays device-local and is not included.
+  Each included file is for an encrypted cloud backup or a device-to-device transfer (API 28-30).
+-->
+<full-backup-content>
+    <include domain="database" path="opsync.db" requireFlags="clientSideEncryption" />
+    <include domain="sharedpref" path="opsync_prefs.xml" requireFlags="clientSideEncryption" />
+    <include domain="database" path="opsync.db" requireFlags="deviceToDeviceTransfer" />
+    <include domain="sharedpref" path="opsync_prefs.xml" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

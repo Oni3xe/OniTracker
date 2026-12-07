@@ -1,0 +1,249 @@
+name: android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel a superseded pull request run. Pushes to main are left to finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # chromekit UI standard: the generated Tokens.kt must match chromekit's tokens at the
+  # pinned chromekit.version, and the Compose rules (raw hex, white except the error token,
+  # button wrap/scroll, ellipsis, indication, shadow glow, mono, rounded Material widgets) must hold.
+  # Config: chromekit.json.
+  chromekit:
+    uses: Oni3xe/ChromeKit/.github/workflows/chromekit-check.yml@e516e5edb440bca4bdfdf2f8bba55f42b5a5cc6b # v1.5.2
+    permissions:
+      contents: read
+
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # chromekit is a submodule (the :chromekit module and fonts); see README "chromekit".
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2
+
+      # Gradle user-home cache only. Read-only except a push to main.
+      # SDK, emulator, system-image, and AVD stay uncached.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # MIT provider. The default enhanced provider is proprietary and,
+          # on a private repository, only a free preview.
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+
+      - name: Secret scan
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  /tmp/gitleaks.tar.gz" | sha256sum -c
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp
+          /tmp/gitleaks detect --source . --redact --no-banner --exit-code 1
+
+      - name: Install Android SDK
+        run: |
+          set -euo pipefail
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          # SHA-256 Google published for commandlinetools-linux-13114758_latest.zip
+          # at https://developer.android.com/studio#command-line-tools-only
+          # (that build's row: https://web.archive.org/web/20260101054527/https://developer.android.com/studio#command-line-tools-only).
+          echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  /tmp/cmdtools.zip" | sha256sum -c
+          rm -rf /tmp/cmdtools
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv /tmp/cmdtools/cmdline-tools "$SDK/cmdline-tools/latest"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+            "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: Assemble (debug + unsigned release), lint, and test
+        run: ./gradlew assembleDebug assembleRelease lint testDebugUnitTest --stacktrace
+
+      - name: Permission check (exact allowlist, debug and release)
+        run: |
+          set -euo pipefail
+          ALLOWED="android.permission.READ_CALENDAR
+          android.permission.WRITE_CALENDAR
+          com.oni3xe.opsync.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          ALLOWED=$(echo "$ALLOWED" | sed 's/^ *//' | sort)
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APKS=$(ls app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk)
+          test "$(echo "$APKS" | wc -l)" -ge 2
+          for APK in $APKS; do
+            echo "== $APK"
+            DUMP=$("$AAPT2" dump permissions "$APK")
+            echo "$DUMP"
+            # Every requested and declared permission must be on the allowlist.
+            FOUND=$(echo "$DUMP" | grep -E "^(uses-permission|uses-permission-sdk-23|permission):" \
+              | sed -E "s/.*name='([^']+)'.*/\1/; s/^permission: //" | sort -u)
+            EXTRA=$(comm -23 <(echo "$FOUND") <(echo "$ALLOWED"))
+            if [ -n "$EXTRA" ]; then
+              echo "::error::$APK has permissions outside the allowlist: $EXTRA"; exit 1
+            fi
+            for p in android.permission.READ_CALENDAR android.permission.WRITE_CALENDAR; do
+              echo "$FOUND" | grep -qx "$p" || { echo "::error::$APK is missing $p"; exit 1; }
+            done
+          done
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opsync-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  # Editor smoke test: open an event, change start and end, toggle all-day, save.
+  emulator:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # chromekit is a submodule (the :chromekit module and fonts); see README "chromekit".
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2
+
+      # Gradle user-home cache only. Read-only except a push to main.
+      # SDK, emulator, system-image, and AVD stay uncached.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # MIT provider. The default enhanced provider is proprietary and,
+          # on a private repository, only a free preview.
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+
+      # GitHub-hosted runners expose /dev/kvm to root:kvm. The runner user cannot
+      # open it until this rule is applied, and the emulator then never reaches adb.
+      - name: Enable KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ ! -w /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          # avdmanager prefers XDG_CONFIG_HOME (set on GitHub runners) and writes
+          # $XDG_CONFIG_HOME/.android/avd. The emulator only reads ANDROID_AVD_HOME,
+          # ANDROID_SDK_HOME/avd, and $HOME/.android/avd. Pin both tools to one directory.
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK and emulator
+        run: |
+          set -euo pipefail
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          # SHA-256 Google published for commandlinetools-linux-13114758_latest.zip
+          # at https://developer.android.com/studio#command-line-tools-only
+          # (that build's row: https://web.archive.org/web/20260101054527/https://developer.android.com/studio#command-line-tools-only).
+          echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  /tmp/cmdtools.zip" | sha256sum -c
+          rm -rf /tmp/cmdtools
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv /tmp/cmdtools/cmdline-tools "$SDK/cmdline-tools/latest"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null || true
+          # platforms and build-tools include a version. The system-image id includes
+          # API, tag, and ABI. platform-tools and emulator have no revision suffix
+          # sdkmanager accepts; it still verifies those packages on every install.
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "platform-tools" \
+            "emulator" \
+            "system-images;android-34;google_apis;x86_64"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+
+      - name: Editor smoke test on emulator
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_AVD_HOME"
+          if ! emulator -list-avds | grep -qx opsync; then
+            echo no | avdmanager create avd -n opsync -k "system-images;android-34;google_apis;x86_64" --device "pixel_6" --force
+          fi
+          echo "AVD directory: $ANDROID_AVD_HOME"
+          ls -l "$ANDROID_AVD_HOME"
+          echo "emulator -list-avds:"
+          emulator -list-avds
+          emulator -list-avds | grep -qx opsync
+          test -f "$ANDROID_AVD_HOME/opsync.ini"
+          emulator -avd opsync -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMU_PID=$!
+          adb start-server
+          # Assemble while the emulator boots. The 10-minute wait below is
+          # unchanged and starts after this, so a slow build does not eat it.
+          ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+          deadline=$((SECONDS + 600))
+          boot=""
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "emulator process exited before boot" >&2
+              tail -n 120 "$RUNNER_TEMP/emulator.log" >&2 || true
+              exit 1
+            fi
+            boot=$(timeout 20 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$boot" = "1" ]; then
+              break
+            fi
+            echo "waiting for boot (pid $EMU_PID)"
+            sleep 5
+          done
+          if [ "$boot" != "1" ]; then
+            echo "emulator failed to boot within 10 minutes" >&2
+            tail -n 120 "$RUNNER_TEMP/emulator.log" >&2 || true
+            exit 1
+          fi
+          adb shell input keyevent 82
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global window_animation_scale 0
+          ./gradlew connectedDebugAndroidTest --stacktrace
+
+      - name: Stop emulator
+        if: always()
+        run: |
+          adb emu kill || true
+          AVD="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          rm -rf "$AVD/"*.avd/*.lock || true

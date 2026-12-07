@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window chrome before the first Compose frame. cybr_bg is the generated KATANA ground. -->
+    <style name="Theme.OniTracker" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/cybr_bg</item>
+        <item name="android:statusBarColor">@color/cybr_bg</item>
+        <item name="android:navigationBarColor">@color/cybr_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  API 31+. Only the Room database (opsync.db; the WAL is checkpointed before backup, so -wal/-shm
+  are not included) and opsync_prefs.xml. With <include> present, everything else is excluded,
+  including opsync_device_prefs.xml (cloud-backup opt-in, restore marker) and chromekit_theme.xml
+  (the kit's theme, glass and shadow file; device-local). Cloud backup is skipped
+  entirely unless it is end-to-end encrypted; OpSyncBackupAgent additionally requires the opt-in.
+-->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="database" path="opsync.db" />
+        <include domain="sharedpref" path="opsync_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="opsync.db" />
+        <include domain="sharedpref" path="opsync_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>
