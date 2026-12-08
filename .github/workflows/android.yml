@@ -87,7 +87,7 @@ jobs:
           set -euo pipefail
           ALLOWED="android.permission.READ_CALENDAR
           android.permission.WRITE_CALENDAR
-          com.oni3xe.opsync.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          com.oni3xe.onitracker.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
           ALLOWED=$(echo "$ALLOWED" | sed 's/^ *//' | sort)
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           APKS=$(ls app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk)
