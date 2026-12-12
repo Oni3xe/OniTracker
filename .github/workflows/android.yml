@@ -119,7 +119,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Prune old artifacts (keep newest main + dev)
+      - name: Prune old artifacts (keep newest main + edge)
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,7 +128,7 @@ jobs:
           gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired | not) | [.id, (.workflow_run.head_branch // ""), .created_at] | @tsv' \
             | sort -t$'\t' -k3,3r \
-            | awk -F'\t' '($2=="main"||$2=="dev") && !seen[$2]++ {next} {print $1}' \
+            | awk -F'\t' '($2=="main"||$2=="edge") && !seen[$2]++ {next} {print $1}' \
             | xargs -r -I{} gh api -X DELETE "repos/$REPO/actions/artifacts/{}"
 
   # Editor smoke test: open an event, change start and end, toggle all-day, save.
