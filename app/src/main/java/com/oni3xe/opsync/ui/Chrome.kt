@@ -62,7 +62,7 @@ private fun readCapped(stream: java.io.InputStream, max: Int): ByteArray? {
 
 @Composable
 fun ThemeBackdrop() {
-    val state = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG)
+    val state = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG || BuildConfig.TRUST_BOX_SIGNED_LAUNCHER)
     val tokens = CybrTheme.tokens
     // DEFAULT with a valid shared wallpaper URI is treated as IMPORT (kit f3c18d7 / launcher #33).
     // Edge-to-edge blur only; HudWindow draws the theme-bg tint inside the chamfered frame.

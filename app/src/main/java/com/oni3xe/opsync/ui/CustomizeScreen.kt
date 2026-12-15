@@ -22,7 +22,7 @@ import com.oni3xe.opsync.data.AccentId
  */
 @Composable
 fun SettingsPage(accents: AccentChoices, onAccents: (AccentChoices) -> Unit) {
-    val state = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG)
+    val state = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG || BuildConfig.TRUST_BOX_SIGNED_LAUNCHER)
     ChromekitSettingsContent(
         state = state,
         modifier = Modifier.fillMaxSize(),

@@ -26,19 +26,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: read
     steps:
       # chromekit is a submodule (the :chromekit module and fonts); see README "chromekit".
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           submodules: true
+          persist-credentials: false
 
-      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e
+      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e # v5.1.0
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2
+      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2 # v5.0.0
 
       # Gradle user-home cache only. Read-only except a push to main.
       # SDK, emulator, system-image, and AVD stay uncached.
@@ -87,7 +89,7 @@ jobs:
           set -euo pipefail
           ALLOWED="android.permission.READ_CALENDAR
           android.permission.WRITE_CALENDAR
-          com.oni3xe.opsync.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          com.oni3xe.onitracker.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
           ALLOWED=$(echo "$ALLOWED" | sed 's/^ *//' | sort)
           AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           APKS=$(ls app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk)
@@ -117,6 +119,18 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Prune old artifacts (keep newest main + edge)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | [.id, (.workflow_run.head_branch // ""), .created_at] | @tsv' \
+            | sort -t$'\t' -k3,3r \
+            | awk -F'\t' '($2=="main"||$2=="edge") && !seen[$2]++ {next} {print $1}' \
+            | xargs -r -I{} gh api -X DELETE "repos/$REPO/actions/artifacts/{}"
+
   # Editor smoke test: open an event, change start and end, toggle all-day, save.
   emulator:
     runs-on: ubuntu-latest
@@ -127,13 +141,14 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           submodules: true
+          persist-credentials: false
 
-      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e
+      - uses: actions/setup-java@f2beeb24e141e01a676f977032f5a29d81c9e27e # v5.1.0
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2
+      - uses: gradle/actions/wrapper-validation@4d9f0ba0025fe599b4ebab900eb7f3a1d93ef4c2 # v5.0.0
 
       # Gradle user-home cache only. Read-only except a push to main.
       # SDK, emulator, system-image, and AVD stay uncached.

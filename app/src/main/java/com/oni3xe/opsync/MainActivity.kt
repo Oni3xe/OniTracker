@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         // Before any Compose read. Debug builds may trust the box debug launcher cert; release stays fail-closed.
-        ChromekitThemeState.get(applicationContext, allowDebug = BuildConfig.DEBUG)
+        ChromekitThemeState.get(applicationContext, allowDebug = BuildConfig.DEBUG || BuildConfig.TRUST_BOX_SIGNED_LAUNCHER)
         setContent { OpSyncApp(vm, onPermissionResult = ::syncWithSystem) }
         takeShare(intent)
     }

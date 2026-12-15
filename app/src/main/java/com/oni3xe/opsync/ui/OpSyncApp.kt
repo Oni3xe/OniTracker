@@ -43,7 +43,7 @@ private val CAL_PERMS = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.perm
 fun OpSyncApp(vm: MainViewModel, onPermissionResult: () -> Unit) {
     OpSyncChrome {
         val accents by vm.accents.collectAsStateWithLifecycle()
-        val launcher = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG)
+        val launcher = rememberChromekitThemeState(allowDebug = BuildConfig.DEBUG || BuildConfig.TRUST_BOX_SIGNED_LAUNCHER)
         val shown = AccentPolicy.afterLauncherPush(
             accents,
             launcher.shared?.let {
