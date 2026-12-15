@@ -28,7 +28,7 @@ Not yet: recurrence expansion, reminders and CalDAV.
 
 ## Install
 
-APKs will be published on the [GitHub releases](https://github.com/Oni3xe/OniTracker/releases) page. F-Droid and Play Store releases are planned.
+Download the latest APK from the [GitHub releases page](https://github.com/Oni3xe/OniTracker/releases/latest). F-Droid and Play Store releases are planned.
 
 Runs on Android 8.0+ (minSdk 26).
 
